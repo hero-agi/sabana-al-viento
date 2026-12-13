@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sábana al viento</title>
+<meta name="description" content="Plantilla: una página HTML viva dibujada sobre una tela que ondea al viento, con botones que funcionan. HTML-in-Canvas + WebGL, en un solo archivo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* Escena: noche con brasa en el horizonte; la sábana es el único plano claro. */
+  --night:#06080d; --night-2:#0d131c; --ember:#2f7df6; --gold:#6fe3ff;
+  --hud-ink:#f1ede4; --hud-mute:#a39f97; --hud-line:rgba(241,237,228,.16);
+  --f-body:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  --f-mono:'JetBrains Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--night);color:var(--hud-ink);font-family:var(--f-body);overflow:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#stage{position:relative;height:100%;overflow:hidden;touch-action:none;
+  background:
+    radial-gradient(120% 70% at 50% 118%, rgba(47,125,246,.40) 0%, rgba(47,125,246,.14) 34%, rgba(6,8,13,0) 66%),
+    linear-gradient(180deg,var(--night) 0%,var(--night-2) 62%,#101a2a 100%)}
+#gl,#rope{position:absolute;inset:0;width:100%;height:100%;display:block}
+#rope{pointer-events:none}
+#gl > .hp{pointer-events:none}
+.toast{position:absolute;left:50%;bottom:112px;transform:translateX(-50%);z-index:4;max-width:min(520px,92vw);display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;padding:11px 16px;border-radius:10px;background:#14121b;border:1px solid var(--hud-line);font-size:13px;line-height:1.4}
+.toast[hidden]{display:none}
+.toast a{color:var(--gold);font-weight:500;text-underline-offset:3px}
+#measure{position:absolute;left:0;top:0;opacity:0;pointer-events:none;z-index:-1;overflow:hidden}
+.hud{position:absolute;left:0;right:0;display:flex;align-items:center;gap:12px 18px;flex-wrap:wrap;padding:14px 20px;z-index:3;font-size:13px}
+.hud-top{top:0;justify-content:space-between}
+.hud-bot{bottom:0;justify-content:center;padding-bottom:16px}
+.hud h1{margin:0;font-size:14px;font-weight:500;letter-spacing:-.01em}
+.hud h1 small{font-family:var(--f-mono);font-size:11px;font-weight:400;color:var(--hud-mute);margin-left:10px;letter-spacing:.04em}
+.right{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:8px;font-family:var(--f-mono);font-size:11px;letter-spacing:.04em;padding:6px 10px;border:1px solid var(--hud-line);border-radius:999px;background:rgba(7,7,13,.55);color:var(--hud-ink)}
+.chip i{width:7px;height:7px;border-radius:50%;background:var(--hud-mute)}
+.chip.ok i{background:#5fd38a}
+.chip.compat i{background:var(--gold)}
+details.why{position:relative}
+details.why summary{cursor:pointer;list-style:none;font-size:12px;color:var(--gold);text-decoration:underline;text-underline-offset:3px}
+details.why summary::-webkit-details-marker{display:none}
+details.why p{position:absolute;right:0;top:26px;width:min(340px,82vw);margin:0;padding:14px 16px;background:#14121b;border:1px solid var(--hud-line);border-radius:8px;font-size:13px;line-height:1.5;color:var(--hud-ink)}
+details.why code{font-family:var(--f-mono);font-size:11.5px;color:var(--gold);word-break:break-all}
+.hud a.out{color:var(--hud-ink);font-size:12px;text-underline-offset:3px}
+.ctl{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--hud-line);border-radius:10px;background:rgba(7,7,13,.6)}
+.ctl label{font-family:var(--f-mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--hud-mute)}
+input[type=range]{width:130px;accent-color:var(--ember)}
+button{font:500 13px var(--f-body);color:var(--hud-ink);background:rgba(7,7,13,.6);border:1px solid var(--hud-line);border-radius:10px;padding:9px 14px;cursor:pointer}
+button:hover{border-color:rgba(241,237,228,.4)}
+button[aria-pressed=true]{background:linear-gradient(135deg,var(--ember),var(--gold));color:#0b0b0b;border-color:transparent}
+button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.hint{flex-basis:100%;text-align:center;margin:0;font-size:12px;color:var(--hud-mute)}
+#stage.nogl #measure{opacity:1;z-index:1;left:50%;top:50%;transform:translate(-50%,-50%) scale(var(--flat,1))}
+#stage.nogl #gl,#stage.nogl #rope{display:none}
+@media (max-width:560px){.hud h1 small{display:none}.hint{display:none}input[type=range]{width:96px}}
+</style>
+
+<!-- Estilos de la landing que vive en la sábana. Autocontenidos bajo .hp: el modo
+     compatibilidad los copia tal cual dentro de un SVG, así que aquí no se usan
+     los caracteres "menor que" ni "et". -->
+<style id="sheet-css">
+.hp{--paper:#f3f1ec;--paper-2:#e9e6de;--ink:#0b0b10;--mute:#5a5964;--line:rgba(11,11,16,.14);--f1:#4f9bff;--f2:#7fe6ff;--deep:#1b56c4;
+  width:960px;height:660px;overflow:hidden;box-sizing:border-box;background:var(--paper);color:var(--ink);
+  font-family:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased}
+.hp.compat{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+.hp *{box-sizing:border-box;margin:0}
+.hp .mono,.hp .eyebrow{font-family:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace}
+.hp.compat .mono,.hp.compat .eyebrow{font-family:ui-monospace,Menlo,Consolas,monospace}
+.hp-page{padding:0 44px;will-change:transform}
+.hp .eyebrow{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--deep)}
+.hp h2{font-size:38px;line-height:1.04;letter-spacing:-.04em;font-weight:500;text-wrap:balance;margin-top:10px}
+.hp section{padding:54px 0;border-top:1px solid var(--line)}
+.hp .lede{color:var(--mute);max-width:54ch;margin-top:12px}
+.hp .btn{display:inline-flex;align-items:center;gap:8px;background:linear-gradient(135deg,var(--f1),var(--f2));color:#0b0b0b;font-weight:600;font-size:14px;padding:12px 18px;border-radius:6px;text-decoration:none}
+.hp .btn.ghost{background:none;border:1px solid var(--ink)}
+.hp .btn.sm{padding:8px 12px;font-size:12.5px}
+/* nav */
+.hp .nav{display:flex;align-items:center;gap:20px;height:60px;border-bottom:1px solid var(--line);font-size:13px}
+.hp .brand{display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:-.01em}
+.hp .brand b{color:var(--deep);font-weight:600}
+.hp .mark{width:18px;height:18px;border-radius:4px;background:linear-gradient(135deg,var(--f1),var(--f2));box-shadow:inset 0 0 0 5px var(--ink)}
+.hp .links{display:flex;gap:18px;color:var(--mute);margin-left:14px;flex:1}
+.hp .clock{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--mute)}
+.hp .clock b{color:var(--ink);font-weight:500}
+.hp .dot{width:7px;height:7px;border-radius:50%;background:var(--f1);animation:hp-pulse 1.6s ease-in-out infinite}
+@keyframes hp-pulse{50%{opacity:.25}}
+/* hero */
+.hp .hero{display:grid;grid-template-columns:1.08fr .92fr;gap:36px;padding:40px 0 46px;align-items:start}
+.hp h1{font-size:68px;line-height:.96;letter-spacing:-.055em;font-weight:500;margin-top:16px}
+.hp h1 em{font-style:normal;background:linear-gradient(135deg,var(--f1),var(--f2));padding:0 .08em;border-radius:6px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.hp .hero p{color:var(--mute);margin-top:20px;max-width:44ch;font-size:16px}
+.hp .tags{font-size:11px;letter-spacing:.06em;margin-top:16px}
+.hp .cta{display:flex;gap:10px;margin-top:22px;flex-wrap:wrap}
+.hp .trust{font-size:11.5px;color:var(--mute);margin-top:16px}
+/* diagrama */
+.hp .sys{border:1px solid var(--ink);border-radius:10px;padding:16px;background:var(--paper-2);font-size:12px}
+.hp .sys-h{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.08em;color:var(--mute);margin-bottom:12px}
+.hp .lab{font-size:9.5px;letter-spacing:.18em;color:var(--mute);text-align:center;margin-bottom:6px}
+.hp .cells{display:grid;gap:6px}
+.hp .c4{grid-template-columns:repeat(4,1fr)}
+.hp .c3{grid-template-columns:repeat(3,1fr)}
+.hp .cells span{border:1px solid var(--line);background:var(--paper);border-radius:5px;padding:7px 4px;text-align:center;font-size:11px}
+.hp .wire{height:16px;width:1px;background:var(--ink);margin:0 auto}
+.hp .core{background:var(--ink);color:var(--paper);border-radius:8px;padding:14px;text-align:center}
+.hp .core strong{display:block;font-size:17px;font-weight:500;letter-spacing:-.02em}
+.hp .core span{font-size:10px;letter-spacing:.1em;color:var(--f2)}
+.hp .note{font-size:10px;color:var(--mute);margin-top:12px}
+/* productos */
+.hp .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:26px}
+.hp .card{border:1px solid var(--line);border-radius:8px;padding:16px;background:var(--paper);display:flex;flex-direction:column;gap:8px;min-height:150px}
+.hp .card .eyebrow{color:var(--mute);letter-spacing:.1em;font-size:9.5px}
+.hp .card strong{font-size:21px;font-weight:500;letter-spacing:-.03em}
+.hp .card p{font-size:13px;color:var(--mute)}
+.hp .card:first-child{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.hp .card:first-child p,.hp .card:first-child .eyebrow{color:#b9b6ad}
+/* fricciones */
+.hp .rows{margin-top:24px;border-top:1px solid var(--ink)}
+.hp .rowi{display:grid;grid-template-columns:44px 1fr 24px 1fr;gap:14px;padding:15px 0;border-bottom:1px solid var(--line);align-items:baseline}
+.hp .rowi .n{font-size:11px;color:var(--deep)}
+.hp .rowi b{font-weight:500;font-size:16px;letter-spacing:-.015em}
+.hp .rowi i{font-style:normal;color:var(--deep)}
+.hp .rowi span{color:var(--mute);font-size:14px}
+/* pipeline */
+.hp .pipe{display:grid;grid-template-columns:repeat(5,1fr);margin-top:22px;border:1px solid var(--ink);border-radius:8px;overflow:hidden}
+.hp .pipe div{padding:14px 12px;border-right:1px solid var(--line);background:var(--paper)}
+.hp .pipe div:last-child{border-right:0;background:linear-gradient(135deg,var(--f1),var(--f2))}
+.hp .pipe .n{font-size:10px;color:var(--mute)}
+.hp .pipe div:last-child .n,.hp .pipe div:last-child p{color:#0b2540}
+.hp .pipe strong{display:block;font-size:18px;font-weight:500;letter-spacing:-.02em;margin:4px 0}
+.hp .pipe p{font-size:12px;color:var(--mute);line-height:1.35}
+.hp .sysrow{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;font-size:11px}
+.hp .sysrow span{border:1px solid var(--line);border-radius:999px;padding:5px 11px}
+.hp .sysrow span.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+/* patrón */
+.hp .chain{display:flex;flex-wrap:wrap;gap:6px;margin-top:22px;font-size:10.5px;letter-spacing:.08em}
+.hp .chain span{background:var(--ink);color:var(--paper);padding:8px 10px;border-radius:4px}
+.hp .chain span:last-child{background:linear-gradient(135deg,var(--f1),var(--f2));color:#0b0b0b}
+.hp table{width:100%;border-collapse:collapse;margin-top:22px;font-size:13.5px}
+.hp th{font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;font-weight:400;font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--ink)}
+.hp td{padding:11px 10px 11px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--mute)}
+.hp td:first-child{color:var(--ink);font-weight:500}
+/* método */
+.hp .steps{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:24px}
+.hp .step{border-top:2px solid var(--ink);padding-top:12px}
+.hp .step .n{font-size:11px;color:var(--deep)}
+.hp .step strong{display:block;font-size:16px;font-weight:500;letter-spacing:-.02em;line-height:1.15;margin:6px 0 8px}
+.hp .step p{font-size:12.5px;color:var(--mute);line-height:1.4}
+.hp .step .del{margin-top:10px;font-size:10px;letter-spacing:.04em;color:var(--ink);background:var(--paper-2);padding:6px 8px;border-radius:4px}
+/* cierre */
+.hp .close{background:var(--ink);color:var(--paper);margin:0 -44px;padding:56px 44px 40px;border-top:0}
+.hp .close .eyebrow{color:var(--f2)}
+.hp .close h2{font-size:46px;max-width:18ch}
+.hp .close .lede{color:#b9b6ad}
+.hp .foot{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:44px;padding-top:16px;border-top:1px solid rgba(243,241,236,.2);font-size:10.5px;color:#b9b6ad}
+/* estados e interacción */
+.hp [hidden]{display:none !important}
+.hp .hov{box-shadow:0 0 0 2px var(--ink)}
+.hp .btn.hov{box-shadow:0 0 0 2px var(--ink),0 6px 0 rgba(11,11,16,.18)}
+.hp .links .hov{box-shadow:0 2px 0 var(--f1);color:var(--ink)}
+.hp .close .hov{box-shadow:0 0 0 2px var(--paper)}
+.hp .card:first-child.hov{box-shadow:0 0 0 3px var(--f1)}
+.hp .hit{opacity:.55}
+.hp .more{display:inline-block;margin-top:14px;font-weight:500;font-size:13.5px;border-bottom:1px solid var(--ink);padding-bottom:2px}
+.hp .more.hov{box-shadow:none;color:var(--deep);border-color:var(--deep)}
+.hp .sysp{margin-top:22px;border:1px solid var(--ink);border-radius:8px;padding:20px;background:var(--paper)}
+.hp .sysp strong{display:block;font-size:24px;font-weight:500;letter-spacing:-.03em;margin:6px 0}
+.hp .sysp p{color:var(--mute);max-width:52ch}
+.hp .form{margin-top:26px;max-width:560px}
+.hp .form label{color:var(--f2);display:block;margin-bottom:8px}
+.hp .inp{display:block;width:100%;font:inherit;font-size:16px;color:var(--paper);background:rgba(243,241,236,.07);border:1px solid rgba(243,241,236,.35);border-radius:6px;padding:13px 14px;outline:none}
+.hp .inp::placeholder{color:#8d8a84}
+.hp .close .inp.hov{box-shadow:none;border-color:var(--paper)}
+.hp .close .inp.focus{border-color:var(--f2);box-shadow:0 0 0 2px rgba(127,230,255,.35)}
+.hp .btn.ghost.inv{border-color:var(--paper);color:var(--paper)}
+/* formato vertical para pantallas angostas */
+.hp.narrow{width:480px;height:700px;font-size:14px}
+.hp.narrow .hp-page{padding:0 24px}
+.hp.narrow .links{display:none}
+.hp.narrow .brand{flex:1}
+.hp.narrow .hero{grid-template-columns:1fr;gap:26px;padding:28px 0 36px}
+.hp.narrow h1{font-size:50px}
+.hp.narrow h2{font-size:30px}
+.hp.narrow .grid4{grid-template-columns:1fr 1fr}
+.hp.narrow .rowi{grid-template-columns:30px 1fr}
+.hp.narrow .rowi i{display:none}
+.hp.narrow .rowi span{grid-column:2}
+.hp.narrow .pipe{grid-template-columns:1fr}
+.hp.narrow .pipe div{border-right:0;border-bottom:1px solid var(--line)}
+.hp.narrow .steps{grid-template-columns:1fr 1fr}
+.hp.narrow .close{margin:0 -24px;padding:44px 24px 32px}
+.hp.narrow .close h2{font-size:32px}
+.hp.narrow th:nth-child(3),.hp.narrow td:nth-child(3){display:none}
+</style>
+</head>
+<body>
+<div id="stage">
+  <!-- content="drawable" es el atributo actual; layoutsubtree cubre versiones previas de la prueba de origen -->
+  <canvas id="gl" content="drawable" layoutsubtree aria-label="Página HTML dibujada sobre una sábana al viento">
+    <div id="sheet" class="hp" drawable>
+      <div class="hp-page" id="page">
+
+        <div class="nav">
+          <span class="brand"><i class="mark"></i>Tu <b>marca</b></span>
+          <span class="links"><span data-go="s-uno">Ventajas</span><span data-go="s-dos">Pestañas</span><span data-go="s-tres">Pasos</span><span data-go="s-cta">Contacto</span></span>
+          <span class="clock mono"><i class="dot"></i>En vivo <b id="clock">--:--:--</b></span>
+          <span class="btn sm" data-go="s-cta">Escríbenos</span>
+        </div>
+
+        <div class="hero">
+          <div>
+            <div class="eyebrow">Plantilla · HTML-in-Canvas + WebGL</div>
+            <h1>Tu landing, colgada <em>al viento.</em></h1>
+            <p>Todo lo que ves en esta tela es HTML de verdad: texto, botones y un campo de formulario. Cambia este contenido por el de tu página.</p>
+            <div class="tags mono">HTML vivo · Tela simulada · Clics reales</div>
+            <div class="cta"><span class="btn" data-go="s-cta">Probar el formulario →</span><span class="btn ghost" data-go="s-uno">Ver ventajas ↓</span></div>
+            <div class="trust">Un solo archivo · sin dependencias · sin build</div>
+          </div>
+          <div class="sys mono">
+            <div class="sys-h"><span>CÓMO FUNCIONA</span><span>De la página a la tela</span></div>
+            <div class="lab">1 · CONTENIDO</div>
+            <div class="cells c3"><span>HTML</span><span>CSS</span><span>Fuentes</span></div>
+            <div class="wire"></div>
+            <div class="core"><strong>canvas drawable</strong><span>EL NAVEGADOR PINTA EL DOM</span></div>
+            <div class="wire"></div>
+            <div class="lab">2 · TEXTURA</div>
+            <div class="cells c3"><span>WebGL2</span><span>Mipmaps</span><span>Luz</span></div>
+            <div class="wire"></div>
+            <div class="lab">3 · TELA</div>
+            <div class="cells c3"><span>Partículas</span><span>Viento</span><span>Clics</span></div>
+            <div class="note">Este diagrama también es HTML, no una imagen.</div>
+          </div>
+        </div>
+
+        <section id="s-uno">
+          <div class="eyebrow">Ventajas</div>
+          <h2>Sigue siendo una página web.</h2>
+          <div class="grid4">
+            <div class="card" data-go="s-dos"><span class="eyebrow">Uno</span><strong>Texto real</strong><p>Se maqueta con tu CSS y tus fuentes, no es una captura.</p></div>
+            <div class="card" data-go="s-dos"><span class="eyebrow">Dos</span><strong>Se actualiza</strong><p>Si el DOM cambia, la tela se repinta sola. Mira el reloj de arriba.</p></div>
+            <div class="card" data-go="s-tres"><span class="eyebrow">Tres</span><strong>Responde</strong><p>Los clics se traducen de la tela deformada al elemento correcto.</p></div>
+            <div class="card" data-go="s-cta"><span class="eyebrow">Cuatro</span><strong>Degrada bien</strong><p>Sin la API usa una captura SVG; sin WebGL, la página plana.</p></div>
+          </div>
+        </section>
+
+        <section id="s-dos">
+          <div class="eyebrow">Estado dentro de la tela</div>
+          <h2>Pestañas que cambian de verdad.</h2>
+          <p class="lede">Cada pestaña muestra u oculta un bloque del DOM. La tela solo refleja lo que el navegador pinta.</p>
+          <div class="sysrow mono"><span class="on" data-tab="0">01 Proceso</span><span data-tab="1">02 Detalle</span><span data-tab="2">03 Enlace externo</span></div>
+          <div data-panel="0">
+          <div class="pipe">
+            <div><span class="n mono">01</span><strong>Escribe</strong><p>Tu HTML dentro del canvas</p></div>
+            <div><span class="n mono">02</span><strong>Marca</strong><p>El atributo drawable</p></div>
+            <div><span class="n mono">03</span><strong>Sube</strong><p>El elemento como textura</p></div>
+            <div><span class="n mono">04</span><strong>Simula</strong><p>La tela con partículas</p></div>
+            <div><span class="n mono">05</span><strong>Publica</strong><p>Un archivo estático</p></div>
+          </div>
+          </div>
+          <div class="sysp" data-panel="1" hidden><span class="eyebrow">Detalle</span><strong>Un bloque distinto</strong><p>Este panel estaba oculto. Al mostrarlo cambia el alto de la página y el desplazamiento se recalcula.</p></div>
+          <div class="sysp" data-panel="2" hidden><span class="eyebrow">Enlace externo</span><strong>Abrir otra web</strong><p>Los elementos con data-href abren una dirección en otra pestaña.</p><span class="more" data-href="https://developer.chrome.com/docs/web-platform/html-in-canvas" data-name="la documentación de HTML-in-Canvas">Leer la documentación de la API ↗</span></div>
+        </section>
+
+        <section id="s-tres">
+          <div class="eyebrow">Pasos</div>
+          <h2>Hazla tuya en cinco pasos.</h2>
+          <div class="steps">
+            <div class="step"><span class="n mono">01</span><strong>Cambia el contenido</strong><p>Edita el bloque con id "page" en index.html.</p><div class="del mono">HTML</div></div>
+            <div class="step"><span class="n mono">02</span><strong>Ajusta los estilos</strong><p>Están en el bloque de estilos "sheet-css", bajo la clase .hp.</p><div class="del mono">CSS</div></div>
+            <div class="step"><span class="n mono">03</span><strong>Conecta botones</strong><p>Usa data-go, data-href y data-tab en cualquier elemento.</p><div class="del mono">Atributos</div></div>
+            <div class="step"><span class="n mono">04</span><strong>Afina la tela</strong><p>Viento, gravedad, pinzas y malla están en el script.</p><div class="del mono">JavaScript</div></div>
+            <div class="step"><span class="n mono">05</span><strong>Publica</strong><p>Sube el archivo a cualquier hosting estático.</p><div class="del mono">Un archivo</div></div>
+          </div>
+        </section>
+
+        <section class="close" id="s-cta">
+          <div class="eyebrow">Formulario de ejemplo</div>
+          <h2>Escribe aquí, sobre la tela.</h2>
+          <p class="lede">Haz clic en el campo y teclea. El botón no envía nada: muestra lo que escribiste. Conecta ahí tu propio envío.</p>
+          <div class="form">
+            <label class="eyebrow" for="proc">Tu mensaje</label>
+            <input id="proc" class="inp" type="text" data-input maxlength="140" autocomplete="off" placeholder="Escribe algo y pulsa Enter">
+            <div class="cta"><span class="btn" data-send="demo">Probar el botón →</span></div>
+          </div>
+          <div class="foot mono"><span>tu-correo@ejemplo.com</span><span>Tu ciudad</span><span>© Tu marca</span></div>
+        </section>
+
+      </div>
+    </div>
+  </canvas>
+  <canvas id="rope" aria-hidden="true"></canvas>
+  <div class="toast" id="toast" role="status" hidden><span id="toast-t"></span><a id="toast-a" target="_blank" rel="noopener"></a></div>
+  <div id="measure" aria-hidden="true"></div>
+
+  <header class="hud hud-top">
+    <h1>Sábana al viento<small>HTML-in-Canvas + WebGL</small></h1>
+    <div class="right">
+      <span class="chip" id="chip"><i></i><span id="chip-t">Preparando la tela</span></span>
+      <details class="why" id="why" hidden>
+        <summary>¿Por qué?</summary>
+        <p>Este navegador todavía no expone HTML-in-Canvas, así que la tela usa una captura SVG del mismo HTML (sin las fuentes web). Para verlo con el DOM vivo abre la página en Chrome 157 o posterior, o activa <code>chrome://flags/#canvas-draw-element</code> y recarga.</p>
+      </details>
+      <a class="out" href="https://developer.chrome.com/docs/web-platform/html-in-canvas" target="_blank" rel="noopener">Documentación de la API ↗</a>
+    </div>
+  </header>
+
+  <footer class="hud hud-bot">
+    <div class="ctl"><label for="wind">Viento</label><input type="range" id="wind" min="0" max="100" value="40"></div>
+    <button id="gust" type="button">Lanzar ráfaga</button>
+    <button id="tour" type="button" aria-pressed="false">Recorrer la página</button>
+    <p class="hint">Los botones de la página funcionan: haz clic sobre la tela. Usa la rueda o arrastra para desplazarla.</p>
+  </footer>
+</div>
+
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const stage = $('stage'), canvas = $('gl'), rope = $('rope'), sheet = $('sheet'), page = $('page');
+const chip = $('chip'), chipT = $('chip-t'), why = $('why');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (reduced) $('wind').value = 14;
+
+/* ---------- WebGL ---------- */
+const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true });
+if (!gl) {
+  // Sin WebGL2: se muestra la landing plana, sin tela.
+  stage.classList.add('nogl'); $('measure').appendChild(sheet);
+  const fit = () => stage.style.setProperty('--flat', Math.min(1, (stage.clientWidth - 24) / 960, (stage.clientHeight - 150) / 660));
+  fit(); addEventListener('resize', fit);
+  chip.classList.add('compat'); chipT.textContent = 'Sin WebGL2: vista plana';
+  return;
+}
+const VS = `#version 300 es
+in vec3 aPos; in vec3 aNor; in vec2 aUv;
+uniform vec4 uProj; // sx, sy, distancia de cámara, altura de cámara
+out vec3 vN; out vec2 vUv; out vec3 vP;
+void main(){
+  vN=aNor; vUv=aUv; vP=aPos;
+  float zv=aPos.z-uProj.z; float n=0.1, f=40.0;
+  gl_Position=vec4(aPos.x*uProj.x,(aPos.y-uProj.w)*uProj.y,(f+n)/(n-f)*zv+2.0*f*n/(n-f),-zv);
+}`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vN; in vec2 vUv; in vec3 vP;
+uniform sampler2D uTex; uniform float uCamD;
+out vec4 o;
+void main(){
+  vec3 n=normalize(vN);
+  vec3 V=normalize(vec3(0.0,0.0,uCamD)-vP);
+  bool back=dot(n,V)<0.0; if(back) n=-n;
+  vec3 L=normalize(vec3(-0.45,0.62,0.78));
+  float diff=max(dot(n,L),0.0);
+  vec3 c=texture(uTex,vUv).rgb;
+  if(back) c=mix(vec3(0.93,0.915,0.89),c,0.14)*0.86;   // revés: la tinta apenas se transparenta
+  float shade=0.46+0.62*diff;
+  float spec=pow(max(dot(n,normalize(L+V)),0.0),22.0)*0.10;
+  vec3 col=c*shade*mix(vec3(1.0,0.90,0.80),vec3(1.0),diff)+spec;
+  o=vec4(col,1.0);
+}`;
+function sh(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+gl.bindAttribLocation(prog, 0, 'aPos'); gl.bindAttribLocation(prog, 1, 'aNor'); gl.bindAttribLocation(prog, 2, 'aUv');
+gl.linkProgram(prog); gl.useProgram(prog);
+const uProj = gl.getUniformLocation(prog, 'uProj'), uCamD = gl.getUniformLocation(prog, 'uCamD');
+gl.enable(gl.DEPTH_TEST); gl.clearColor(0, 0, 0, 0);
+
+const tex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, tex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([243, 241, 236, 255]));
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+
+/* ---------- Textura: HTML-in-Canvas nativo, con captura SVG de respaldo ---------- */
+const hasSub = typeof gl.texElementSubImage2D === 'function';      // API actual
+const hasLegacy = typeof gl.texElementImage2D === 'function';      // primeras versiones de la prueba de origen
+let mode = (hasSub || hasLegacy) ? 'native' : 'compat';
+let nativePainted = false, allocW = 0, allocH = 0;
+let SW_PX = 960, SH_PX = 660;          // tamaño CSS de la sábana (cambia en formato vertical)
+let dirty = true, busy = false, lastSnap = 0;
+
+function uploadNative() {
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  if (hasSub) {
+    const k = canvas.width / Math.max(1, canvas.clientWidth);
+    let w = Math.ceil(SW_PX * k), h = Math.ceil(SH_PX * k), cfg;
+    if (typeof canvas.getElementImageDefaultSize === 'function') {
+      const s = canvas.getElementImageDefaultSize(sheet);
+      if (s && s.width > 0 && s.height > 0) { w = Math.ceil(s.width); h = Math.ceil(s.height); }
+    } else cfg = { width: w, height: h };
+    if (w !== allocW || h !== allocH) {   // WebGL exige reservar la textura antes de subir el elemento
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      allocW = w; allocH = h;
+    }
+    if (cfg) gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sheet, cfg);
+    else gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sheet);
+  } else {
+    gl.texElementImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+  }
+  gl.generateMipmap(gl.TEXTURE_2D);
+}
+function setChip() {
+  chip.className = 'chip ' + (mode === 'native' ? 'ok' : 'compat');
+  chipT.textContent = mode === 'native' ? 'HTML-in-Canvas nativo · DOM vivo' : 'Modo compatibilidad · captura SVG';
+  why.hidden = mode === 'native';
+}
+function toCompat() {
+  if (mode === 'compat' && sheet.parentNode !== canvas) return;
+  mode = 'compat'; canvas.onpaint = null;
+  $('measure').appendChild(sheet);      // fuera del canvas para que el navegador lo maquete y se pueda medir
+  sheet.classList.add('compat'); allocW = allocH = 0; dirty = true; setChip(); measure();
+}
+if (mode === 'native') {
+  canvas.onpaint = () => {
+    try { uploadNative(); nativePainted = true; setChip(); }
+    catch (err) { console.warn('HTML-in-Canvas falló, paso a compatibilidad:', err); toCompat(); }
+  };
+  if (canvas.requestPaint) canvas.requestPaint();
+  setTimeout(() => { if (!nativePainted) toCompat(); }, 1800);
+} else toCompat();
+
+const sheetCss = $('sheet-css').textContent;
+const img = new Image();
+function snapshot(now) {
+  busy = true; dirty = false; lastSnap = now;
+  const s = Math.min(2, devicePixelRatio || 1);
+  const xml = new XMLSerializer().serializeToString(sheet);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SW_PX * s}" height="${SH_PX * s}" viewBox="0 0 ${SW_PX} ${SH_PX}">` +
+    `<foreignObject width="${SW_PX}" height="${SH_PX}"><div xmlns="http://www.w3.org/1999/xhtml"><style>${sheetCss}</style>${xml}</div></foreignObject></svg>`;
+  img.onload = () => {
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    } catch (err) { chipT.textContent = 'Este navegador bloquea la captura del HTML'; }
+    busy = false;
+  };
+  img.onerror = () => { busy = false; chipT.textContent = 'No se pudo capturar el HTML'; };
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
+/* ---------- Desplazamiento de la landing dentro de la sábana ---------- */
+let maxScroll = 0, target = 0, cur = 0, applied = -1, touring = false, tourHold = 0;
+function measure() { maxScroll = Math.max(0, page.offsetHeight - SH_PX); target = Math.min(target, maxScroll); }
+function scrollBy(d) { target = Math.max(0, Math.min(maxScroll, target + d)); }
+function stopTour() { if (touring) { touring = false; $('tour').setAttribute('aria-pressed', 'false'); $('tour').textContent = 'Recorrer la página'; } }
+$('tour').addEventListener('click', () => {
+  touring = !touring; tourHold = 0;
+  $('tour').setAttribute('aria-pressed', String(touring));
+  $('tour').textContent = touring ? 'Detener recorrido' : 'Recorrer la página';
+});
+stage.addEventListener('wheel', e => { if (e.target.closest('.hud')) return; e.preventDefault(); stopTour(); scrollBy(e.deltaY * (e.deltaMode === 1 ? 32 : 1)); }, { passive: false });
+addEventListener('keydown', e => {
+  if (e.target.matches('input,button,summary,a')) return;
+  const k = { ArrowDown: 80, ArrowUp: -80, PageDown: SH_PX * .85, PageUp: -SH_PX * .85, Home: -1e9, End: 1e9, ' ': SH_PX * .85 }[e.key];
+  if (k) { e.preventDefault(); stopTour(); scrollBy(k); }
+});
+
+/* ---------- Reloj en vivo: cada segundo cambia el DOM y la tela se repinta sola ---------- */
+const clock = $('clock');
+const fmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+function tick() { clock.textContent = fmt.format(new Date()); dirty = true; }
+tick(); setInterval(tick, 1000);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measure(); dirty = true; });
+
+/* ---------- Tela: partículas Verlet colgadas de pinzas ---------- */
+let nx, ny, N, pos, prev, nor, pinned, cons, uvs, idx, scr, SW = 1.4545;
+const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+const bPos = gl.createBuffer(), bNor = gl.createBuffer(), bUv = gl.createBuffer(), bIdx = gl.createBuffer();
+let pinCols = [];
+function buildCloth() {
+  SW = SW_PX / SH_PX;
+  nx = SW > 1 ? 43 : 27; ny = SW > 1 ? 30 : 39; N = nx * ny;
+  pos = new Float32Array(N * 3); prev = new Float32Array(N * 3); nor = new Float32Array(N * 3);
+  uvs = new Float32Array(N * 2); pinned = new Uint8Array(N); scr = new Float32Array(N * 2);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const p = j * nx + i;
+    pos[p * 3] = (i / (nx - 1) - .5) * SW; pos[p * 3 + 1] = .5 - j / (ny - 1); pos[p * 3 + 2] = 0;
+    nor[p * 3 + 2] = 1; uvs[p * 2] = i / (nx - 1); uvs[p * 2 + 1] = j / (ny - 1);
+  }
+  prev.set(pos);
+  const pins = SW > 1 ? 7 : 5; pinCols = [];
+  for (let k = 0; k < pins; k++) { const i = Math.round(k * (nx - 1) / (pins - 1)); pinned[i] = 1; pinCols.push(i); }
+  const c = [];
+  const link = (a, b) => { const dx = pos[a*3]-pos[b*3], dy = pos[a*3+1]-pos[b*3+1]; c.push(a, b, Math.hypot(dx, dy)); };
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const p = j * nx + i;
+    if (i + 1 < nx) link(p, p + 1);
+    if (j + 1 < ny) link(p, p + nx);
+    if (i + 1 < nx && j + 1 < ny) { link(p, p + nx + 1); link(p + 1, p + nx); }
+    if (i + 2 < nx) link(p, p + 2);
+    if (j + 2 < ny) link(p, p + 2 * nx);
+  }
+  cons = new Float32Array(c);
+  const id = [];
+  for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const p = j * nx + i; id.push(p, p + nx, p + 1, p + 1, p + nx, p + nx + 1); }
+  idx = new Uint16Array(id);
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bPos); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bNor); gl.bufferData(gl.ARRAY_BUFFER, nor, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bUv); gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.STATIC_DRAW); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+}
+function normals() {
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const p = j * nx + i, l = (i > 0 ? p - 1 : p) * 3, r = (i < nx - 1 ? p + 1 : p) * 3, u = (j > 0 ? p - nx : p) * 3, d = (j < ny - 1 ? p + nx : p) * 3;
+    const tx = pos[r]-pos[l], ty = pos[r+1]-pos[l+1], tz = pos[r+2]-pos[l+2];
+    const bx = pos[d]-pos[u], by = pos[d+1]-pos[u+1], bz = pos[d+2]-pos[u+2];
+    let x = by*tz - bz*ty, y = bz*tx - bx*tz, z = bx*ty - by*tx;
+    const m = 1 / (Math.hypot(x, y, z) || 1);
+    nor[p*3] = x*m; nor[p*3+1] = y*m; nor[p*3+2] = z*m;
+  }
+}
+let gust = 0, time = 0;
+$('gust').addEventListener('click', () => { gust = 1; });
+function step(dt) {
+  const S = $('wind').value / 100 * 7.5 + gust * 9;
+  const wx = S * .16 * Math.sin(time * .31 + 1), wy = S * .06;
+  const wz = S * (.5 + .42 * Math.sin(time * .73) + .28 * Math.sin(time * 1.9 + 2));
+  const dt2 = dt * dt, damp = .991, G = 2.6;
+  for (let p = 0; p < N; p++) {
+    if (pinned[p]) continue;
+    const a = p * 3, x = pos[a], y = pos[a+1], z = pos[a+2];
+    const tz = S * .4 * Math.sin(x * 4.2 - time * 3.1 + y * 2.0) * Math.cos(y * 3.1 + time * 1.3);
+    const nxn = nor[a], nyn = nor[a+1], nzn = nor[a+2];
+    const d = nxn * wx + nyn * wy + nzn * (wz + tz);         // el viento empuja según cuánto le da de frente
+    const ax = nxn * d + wx * .08, ay = nyn * d - G, az = nzn * d + (wz + tz) * .08;
+    pos[a]   = x + (x - prev[a]) * damp + ax * dt2;
+    pos[a+1] = y + (y - prev[a+1]) * damp + ay * dt2;
+    pos[a+2] = z + (z - prev[a+2]) * damp + az * dt2;
+    prev[a] = x; prev[a+1] = y; prev[a+2] = z;
+  }
+  for (let it = 0; it < 6; it++) for (let k = 0; k < cons.length; k += 3) {
+    const a = cons[k] * 3, b = cons[k+1] * 3, rest = cons[k+2];
+    const dx = pos[b]-pos[a], dy = pos[b+1]-pos[a+1], dz = pos[b+2]-pos[a+2];
+    const len = Math.hypot(dx, dy, dz) || 1e-6, diff = (len - rest) / len;
+    const pa = pinned[cons[k]], pb = pinned[cons[k+1]];
+    if (pa && pb) continue;
+    const wa = pa ? 0 : (pb ? 1 : .5), wb = pb ? 0 : (pa ? 1 : .5);
+    pos[a] += dx*diff*wa; pos[a+1] += dy*diff*wa; pos[a+2] += dz*diff*wa;
+    pos[b] -= dx*diff*wb; pos[b+1] -= dy*diff*wb; pos[b+2] -= dz*diff*wb;
+  }
+}
+
+/* ---------- Cámara, cordel y pinzas ---------- */
+let cssW = 1, cssH = 1, sx = 1, sy = 1, camD = 4;
+const F = 1 / Math.tan(32 * Math.PI / 360);
+function project(x, y, z) { const w = camD - z; return [(x * sx / w * .5 + .5) * cssW, (1 - (y * sy / w * .5 + .5)) * cssH]; }
+function drawRope() {
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  rope.width = Math.round(cssW * dpr); rope.height = Math.round(cssH * dpr);
+  const c = rope.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, cssW, cssH);
+  const y = project(0, .5, 0)[1];
+  c.strokeStyle = 'rgba(214,205,188,.85)'; c.lineWidth = 2; c.beginPath(); c.moveTo(-10, y - 3); c.lineTo(cssW + 10, y - 3); c.stroke();
+  const ph = Math.max(14, cssH * .034), pw = ph * .34;
+  for (const i of pinCols) {
+    const x = project((i / (nx - 1) - .5) * SW, .5, 0)[0];
+    c.fillStyle = '#6fb6ff'; c.beginPath(); c.roundRect(x - pw / 2, y - ph * .55, pw, ph, 2); c.fill();
+    c.fillStyle = 'rgba(11,11,16,.55)'; c.fillRect(x - pw / 2, y - 1, pw, 2);
+  }
+}
+function layout() {
+  cssW = stage.clientWidth; cssH = stage.clientHeight;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const w = Math.max(1, Math.round(cssW * dpr)), h = Math.max(1, Math.round(cssH * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const narrow = cssW < 720;
+  if (narrow !== sheet.classList.contains('narrow') || !pos) {
+    sheet.classList.toggle('narrow', narrow);
+    SW_PX = narrow ? 480 : 960; SH_PX = narrow ? 700 : 660;
+    buildCloth(); allocW = allocH = 0;
+  }
+  $('measure').style.width = SW_PX + 'px'; $('measure').style.height = SH_PX + 'px';
+  sx = F / (cssW / cssH); sy = F;
+  const availH = Math.max(.35, 1 - 170 / cssH);
+  camD = Math.max((SW / 2) * sx / .88, .5 * sy / (.9 * availH));
+  gl.viewport(0, 0, w, h);
+  drawRope(); measure(); dirty = true;
+  if (mode === 'native' && canvas.requestPaint) canvas.requestPaint();
+}
+new ResizeObserver(layout).observe(stage); layout();
+
+/* ---------- Cursor: empuja la tela; en táctil, arrastrar desplaza la página ---------- */
+let ptr = null, touchY = null;
+stage.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && !e.target.closest('.hud')) { touchY = e.clientY; stopTour(); } });
+stage.addEventListener('pointerup', () => { touchY = null; });
+stage.addEventListener('pointerleave', () => { ptr = null; setHot(null); });
+stage.addEventListener('pointercancel', () => { touchY = null; });
+stage.addEventListener('pointermove', e => {
+  const r = stage.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (e.pointerType !== 'mouse') {
+    if (touchY !== null) { scrollBy((touchY - e.clientY) * 1.6); touchY = e.clientY; }
+    return;
+  }
+  ptr = { x, y, dx: ptr ? x - ptr.x : 0, dy: ptr ? y - ptr.y : 0, fresh: true };
+});
+function push() {
+  if (!ptr || !ptr.fresh) return; ptr.fresh = false;
+  if (hot) return;                       // sobre un botón la tela no se empuja, para poder acertar el clic
+  const speed = Math.min(60, Math.hypot(ptr.dx, ptr.dy)); if (speed < .5) return;
+  const R = Math.max(70, cssH * .12), unit = (camD / sy) * 2 / cssH;   // px a unidades de mundo
+  for (let p = 0; p < N; p++) {
+    if (pinned[p]) continue;
+    const a = p * 3, s = project(pos[a], pos[a+1], pos[a+2]);
+    const d = Math.hypot(s[0] - ptr.x, s[1] - ptr.y); if (d > R) continue;
+    const f = (1 - d / R);
+    pos[a] += ptr.dx * unit * .35 * f; pos[a+1] -= ptr.dy * unit * .35 * f; pos[a+2] -= speed * unit * .55 * f;
+  }
+}
+
+/* ---------- Botones sobre la tela: del cursor al triángulo, del triángulo al elemento ---------- */
+const toastEl = $('toast'), toastT = $('toast-t'), toastA = $('toast-a'), inp = $('proc');
+let hot = null, lastHover = 0, toastTimer = 0;
+function hitUV(px, py) {
+  for (let p = 0; p < N; p++) { const a = p * 3, w = camD - pos[a+2];
+    scr[p*2] = (pos[a] * sx / w * .5 + .5) * cssW; scr[p*2+1] = (1 - (pos[a+1] * sy / w * .5 + .5)) * cssH; }
+  let best = null, bestZ = -1e9;
+  for (let k = 0; k < idx.length; k += 3) {
+    const a = idx[k], b = idx[k+1], c = idx[k+2];
+    const ax = scr[a*2], ay = scr[a*2+1], bx = scr[b*2] - ax, by = scr[b*2+1] - ay, cx = scr[c*2] - ax, cy = scr[c*2+1] - ay;
+    const d = bx * cy - cx * by; if (d > -1e-6 && d < 1e-6) continue;
+    const qx = px - ax, qy = py - ay, u = (qx * cy - cx * qy) / d, v = (bx * qy - qx * by) / d;
+    if (u < 0 || v < 0 || u + v > 1) continue;
+    const t = 1 - u - v, z = pos[a*3+2] * t + pos[b*3+2] * u + pos[c*3+2] * v;
+    if (z > bestZ) { bestZ = z;                        // gana la capa más cercana a la cámara
+      best = d < 0 ? [uvs[a*2] * t + uvs[b*2] * u + uvs[c*2] * v, uvs[a*2+1] * t + uvs[b*2+1] * u + uvs[c*2+1] * v] : null; }  // d>0: se ve el revés
+  }
+  return best;
+}
+const actors = () => sheet.querySelectorAll('[data-go],[data-href],[data-tab],[data-send],[data-input]');
+function elAt(px, py) {
+  const uv = hitUV(px, py); if (!uv) return null;
+  const s = sheet.getBoundingClientRect(), X = s.left + uv[0] * SW_PX, Y = s.top + uv[1] * SH_PX;
+  for (const el of actors()) { const r = el.getBoundingClientRect();
+    if (r.width && X >= r.left && X <= r.right && Y >= r.top && Y <= r.bottom) return el; }
+  return null;
+}
+function setHot(el) {
+  if (el === hot) return;
+  if (hot) hot.classList.remove('hov');
+  hot = el; if (hot) hot.classList.add('hov');
+  stage.style.cursor = hot ? (hot === inp ? 'text' : 'pointer') : '';
+  dirty = true;
+}
+function toast(msg, href, label) {
+  toastT.textContent = msg; toastA.hidden = !href;
+  if (href) { toastA.href = href; toastA.textContent = label;
+    if (href.startsWith('mailto:')) toastA.removeAttribute('target'); else toastA.target = '_blank'; }
+  toastEl.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, 12000);
+}
+function openExt(url, name, msg) {
+  toast(msg || ('Abriendo ' + name + '. Si no se abre, usa este enlace:'), url, name + ' ↗');
+  try { toastA.click(); } catch (err) {}
+}
+function setTab(n) {
+  sheet.querySelectorAll('[data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === n));
+  sheet.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== n; });
+  measure(); dirty = true;
+}
+function send() {
+  // Punto de conexión: aquí va tu envío real (fetch a tu endpoint, un enlace, lo que necesites).
+  const v = inp.value.trim();
+  if (!v) { stopTour(); inp.focus({ preventScroll: true }); toast('Escribe primero algo en el campo de la tela.'); return; }
+  toast('El campo de la tela contiene: "' + v + '". Conecta aquí tu envío.');
+}
+function act(el) {
+  el.classList.add('hit'); dirty = true;
+  setTimeout(() => { el.classList.remove('hit'); dirty = true; }, 170);
+  const d = el.dataset;
+  if (el !== inp) inp.blur();
+  if (d.go) { stopTour();
+    const y = $(d.go).getBoundingClientRect().top - page.getBoundingClientRect().top;
+    target = Math.max(0, Math.min(maxScroll, y)); }
+  else if (d.href) openExt(d.href, d.name);
+  else if (d.tab) setTab(d.tab);
+  else if (d.send) send(d.send);
+  else if (el === inp) { stopTour(); inp.focus({ preventScroll: true }); }
+}
+stage.addEventListener('click', e => {
+  if (e.target.closest('.hud,.toast')) return;
+  const r = stage.getBoundingClientRect(), el = elAt(e.clientX - r.left, e.clientY - r.top);
+  if (el) act(el); else inp.blur();
+});
+inp.addEventListener('input', () => { inp.setAttribute('value', inp.value); dirty = true; });   // el atributo viaja en la captura SVG
+inp.addEventListener('focus', () => { inp.classList.add('focus'); dirty = true; });
+inp.addEventListener('blur', () => { inp.classList.remove('focus'); dirty = true; });
+inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+
+/* ---------- Bucle ---------- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(.033, (now - last) / 1000); last = now; time += dt;
+  gust *= Math.pow(.25, dt);
+  if (touring) {
+    if (tourHold > 0) { tourHold -= dt; if (tourHold <= 0 && target >= maxScroll - 1) target = 0; }
+    else { target = Math.min(maxScroll, target + 46 * dt); if (target >= maxScroll - 1) tourHold = 1.6; else if (target < 1 && cur > 40) tourHold = 0; }
+  }
+  if (sheet.scrollTop || sheet.scrollLeft) { sheet.scrollTop = 0; sheet.scrollLeft = 0; }
+  if (ptr && now - lastHover > 70) { lastHover = now; setHot(elAt(ptr.x, ptr.y)); }
+  cur += (target - cur) * Math.min(1, dt * 9);
+  const shown = Math.round(cur * 2) / 2;
+  if (shown !== applied) { applied = shown; page.style.transform = `translateY(${-shown}px)`; dirty = true; }
+  if (mode === 'compat' && dirty && !busy && now - lastSnap > 90) snapshot(now);
+
+  push(); normals(); step(dt / 2); step(dt / 2); normals();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bPos); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bNor); gl.bufferSubData(gl.ARRAY_BUFFER, 0, nor);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(prog); gl.uniform4f(uProj, sx, sy, camD, 0); gl.uniform1f(uCamD, camD);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+  requestAnimationFrame(frame);
+}
+setChip();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
